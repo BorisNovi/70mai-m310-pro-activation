@@ -3,14 +3,22 @@
 # в обход фирменного приложения. Работает по открытому HTTP-API камеры.
 #
 # Устройство принадлежит пользователю; инструмент служит интероперабельности.
-# Подробности протокола: docs/PROTOCOL.md
+# Подробности протокола: README.md
 #
 # Команды:
 #   m310.sh status            — модель, прошивка, guidemode, запись, SD, счётчики
 #   m310.sh activate          — снять guidemode и запустить запись (главная функция)
 #   m310.sh list [DIR]        — листинг записей (по умолчанию /mnt/sd/Normal/Front/)
 #   m310.sh pull PATH [OUT]   — скачать файл с SD целиком
+#   m310.sh settime [TS]      — выставить часы (TS=YYYYMMDDHHMMSS; по умолч. время ПК)
+#   m310.sh setlang ЯЗЫК      — язык интерфейса (English, Русский, Deutsch, 简体中文 …)
 #   m310.sh get ENDPOINT      — произвольный GET к /cgi-bin/ (для отладки)
+#
+# ВАЖНО (см. раздел «Ограничения» в README):
+#   • settime/пояс: на этой прошивке setsystime инертен — часы не меняются, идут
+#     в UTC+8 (Пекин); команда оставлена для совместимости с другими прошивками.
+#   • setlang меняет лишь текст UI (его на видео почти нет) и НЕ меняет язык
+#     голосовых подсказок — он прошит одним набором .aac.
 #
 # Переменные окружения:
 #   CAM_IP   — адрес камеры (по умолчанию 192.168.0.1)
@@ -75,11 +83,12 @@ jval() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
 # --- Команды ------------------------------------------------------------------
 cmd_status() {
   detect_iface
-  local attr dvr sd cnt
+  local attr dvr sd cnt st
   attr="$(cgi 'getdeviceattr.cgi?-act=get')"
   dvr="$(cgi 'getdvrstate.cgi?-act=get')"
   sd="$(cgi 'getsdstate.cgi?-act=get')"
   cnt="$(cgi 'getfilecount.cgi?-act=get')"
+  st="$(cgi 'getsystime.cgi?-act=get' | jval systime)"
 
   echo "Камера:        $CAM_IP  (через ${CAM_IF:-прямое соединение})"
   echo "Модель:        $(printf '%s' "$attr" | jval name)"
@@ -88,6 +97,10 @@ cmd_status() {
   echo "guidemode:     $gm   $([ "$gm" = 0 ] && echo '→ активна (запись разрешена)' || echo '→ ЗАБЛОКИРОВАНА, нужна activate')"
   echo "Запись (rec):  $(printf '%s' "$dvr" | jval rec)"
   echo "SD:            $(printf '%s' "$sd" | jval sdstate)  $(printf '%s' "$sd" | jval sdused)/$(printf '%s' "$sd" | jval sdtotal)"
+  # systime как YYYYMMDDHHMMSS → читаемый вид
+  local f="$st"
+  [ "${#st}" = 14 ] && f="${st:0:4}-${st:4:2}-${st:6:2} ${st:8:2}:${st:10:2}:${st:12:2}"
+  echo "Время камеры:  $f"
   echo "Счётчики:      $cnt"
 }
 
@@ -139,6 +152,37 @@ cmd_pull() {
   echo "✓ $(ls -l "$out" | awk '{print $5}') байт → $out"
 }
 
+cmd_settime() {
+  detect_iface
+  local ts="${1:-$(date +%Y%m%d%H%M%S)}"
+  case "$ts" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+    *) die "TS должен быть 14 цифр YYYYMMDDHHMMSS, получено: $ts" ;;
+  esac
+  echo "Ставлю time=$ts"
+  echo "ответ: $(cgi "setsystime.cgi?-act=set&time=$ts&timeformat=0&timezone=0")"
+  echo "⚠ На прошивке 2.2.94 запись в RTC НЕ применяется (часы идут в UTC+8). См. README."
+}
+
+# Язык UI. Значение — родное название языка (см. таблицу в README), UTF-8.
+cmd_setlang() {
+  detect_iface
+  local lang="${1:?язык, напр. English или Русский}"
+  local r
+  if [ -n "$CAM_IF" ]; then
+    r=$(curl -s -m8 --interface "$CAM_IF" -G \
+        --data-urlencode "-act=set" --data-urlencode "language=$lang" \
+        "http://${CAM_IP}/cgi-bin/setlanguage.cgi")
+  else
+    r=$(curl -s -m8 -G \
+        --data-urlencode "-act=set" --data-urlencode "language=$lang" \
+        "http://${CAM_IP}/cgi-bin/setlanguage.cgi")
+  fi
+  echo "ответ: $r"
+  echo "⚠ Меняет только текст UI (применится после перезагрузки) и НЕ меняет язык"
+  echo "  голосовых подсказок — он прошит одним набором .aac. См. README."
+}
+
 cmd_get() { detect_iface; cgi "${1:?endpoint, напр. getsdstate.cgi?-act=get}"; echo; }
 
 # --- Диспетчер ----------------------------------------------------------------
@@ -147,8 +191,10 @@ case "${1:-status}" in
   activate) cmd_activate ;;
   list)     shift; cmd_list "$@" ;;
   pull)     shift; cmd_pull "$@" ;;
+  settime)  shift; cmd_settime "$@" ;;
+  setlang)  shift; cmd_setlang "$@" ;;
   get)      shift; cmd_get "$@" ;;
   -h|--help|help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "неизвестная команда '$1'. См. m310.sh --help" ;;
 esac
