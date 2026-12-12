@@ -15,6 +15,7 @@
 #   m310.sh setsplit СЕК      — длина сегмента: 0|60|120|180|300 (⚠ фактически не применяется)
 #   m310.sh setmic on|off     — микрофон в записи (проверено, работает)
 #   m310.sh setsound on|off   — служебный звук камеры (не микрофон)
+#   m310.sh reset --yes       — factory reset: сброс настроек, камера → guidemode (!)
 #   m310.sh get ENDPOINT      — произвольный GET к /cgi-bin/ (для отладки)
 #
 # ВАЖНО (см. раздел «Ограничения» в README):
@@ -190,8 +191,8 @@ cmd_settime() {
   esac
   echo "Ставлю -time=$ts"
   echo "ответ: $(cgi "setsystime.cgi?-act=set&-time=$ts")"
-  echo "⚠ На прошивке 2.2.94 запись НЕ применяется: sys_Write_RTCtime роняет"
-  echo "  open(/dev/rtc0)/ioctl(RTC_SET_TIME), часы идут в UTC+8. См. README."
+  echo "⚠ На прошивке 2.2.94 НЕ применяется: sys_Write_RTCtime падает на ядерном"
+  echo "  ioctl(RTC_SET_TIME) для /dev/rtc0, часы идут в UTC+8. См. README."
 }
 
 # Язык UI. Значение — родное название языка (см. таблицу в README), UTF-8.
@@ -262,6 +263,21 @@ cmd_setsound() {
   echo "проверка: $(cgi 'getsoundenable.cgi?-act=get' | jval enable)"
 }
 
+# Factory reset. ⚠ НЕОБРАТИМО (проверено вживую): сбрасывает настройки, возвращает
+# камеру в guidemode (запись встаёт до следующего activate) и перезагружает её;
+# Wi-Fi SSID/ключ и привязка слетают — текущее соединение с AP отвалится.
+cmd_reset() {
+  detect_iface
+  if [ "${1:-}" != "--yes" ]; then
+    die "factory reset НЕОБРАТИМ: сброс настроек, камера → guidemode, ребут, Wi-Fi
+     SSID/ключ слетают. Повторите с подтверждением:  m310.sh reset --yes"
+  fi
+  echo "Отправляю factory reset…"
+  echo "ответ: $(cgi 'reset.cgi?-act=set')"
+  echo "Камера перезагружается. После старта она в guidemode — для записи выполните"
+  echo "activate (и переподключитесь к её Wi-Fi, если сменились SSID/ключ)."
+}
+
 cmd_get() { detect_iface; cgi "${1:?endpoint, напр. getsdstate.cgi?-act=get}"; echo; }
 
 # --- Диспетчер ----------------------------------------------------------------
@@ -275,8 +291,9 @@ case "${1:-status}" in
   setsplit) shift; cmd_setsplit "$@" ;;
   setmic)   shift; cmd_setmic "$@" ;;
   setsound) shift; cmd_setsound "$@" ;;
+  reset)    shift; cmd_reset "$@" ;;
   get)      shift; cmd_get "$@" ;;
   -h|--help|help)
-    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "неизвестная команда '$1'. См. m310.sh --help" ;;
 esac
