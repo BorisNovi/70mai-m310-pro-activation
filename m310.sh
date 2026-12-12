@@ -12,6 +12,9 @@
 #   m310.sh pull PATH [OUT]   — скачать файл с SD целиком
 #   m310.sh settime [TS]      — выставить часы (TS=YYYYMMDDHHMMSS; по умолч. время ПК)
 #   m310.sh setlang ЯЗЫК      — язык интерфейса (English, Русский, Deutsch, 简体中文 …)
+#   m310.sh setsplit СЕК      — длина сегмента: 0|60|120|180|300 (⚠ фактически не применяется)
+#   m310.sh setmic on|off     — микрофон в записи (проверено, работает)
+#   m310.sh setsound on|off   — служебный звук камеры (не микрофон)
 #   m310.sh get ENDPOINT      — произвольный GET к /cgi-bin/ (для отладки)
 #
 # ВАЖНО (см. раздел «Ограничения» в README):
@@ -83,12 +86,34 @@ jval() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
 # --- Команды ------------------------------------------------------------------
 cmd_status() {
   detect_iface
-  local attr dvr sd cnt st
+  local attr dvr sd cnt st menu enc_ resol
   attr="$(cgi 'getdeviceattr.cgi?-act=get')"
   dvr="$(cgi 'getdvrstate.cgi?-act=get')"
   sd="$(cgi 'getsdstate.cgi?-act=get')"
   cnt="$(cgi 'getfilecount.cgi?-act=get')"
   st="$(cgi 'getsystime.cgi?-act=get' | jval systime)"
+  menu="$(cgi 'getAllMenu.cgi?-act=get')"
+  enc_="$(printf '%s' "$menu" | jval videoencode)"
+  resol="$(printf '%s' "$menu" | jval resolution)"
+  local split; split="$(printf '%s' "$menu" | jval splittime)"
+  case "$split" in
+    0)  split="0 (заявлено; факт ~60с)" ;;
+    "") split="?" ;;
+    *)  split="$split с заявлено (факт ~60с)" ;;
+  esac
+  local snd; snd="$(printf '%s' "$menu" | jval soundenable)"
+  case "$snd" in
+    1)  snd="вкл" ;;
+    0)  snd="выкл" ;;
+    *)  snd="?" ;;
+  esac
+  # микрофон записи: audioin_mute=0 → вкл, 1 → выкл
+  local mic; mic="$(cgi 'getaudioin.cgi?-act=get' | jval audioin_mute)"
+  case "$mic" in
+    0)  mic="вкл" ;;
+    1)  mic="выкл" ;;
+    *)  mic="?" ;;
+  esac
 
   echo "Камера:        $CAM_IP  (через ${CAM_IF:-прямое соединение})"
   echo "Модель:        $(printf '%s' "$attr" | jval name)"
@@ -96,6 +121,10 @@ cmd_status() {
   local gm; gm="$(printf '%s' "$attr" | jval guidemode)"
   echo "guidemode:     $gm   $([ "$gm" = 0 ] && echo '→ активна (запись разрешена)' || echo '→ ЗАБЛОКИРОВАНА, нужна activate')"
   echo "Запись (rec):  $(printf '%s' "$dvr" | jval rec)"
+  echo "Видео:         ${resol:-?} / ${enc_:-?}"
+  echo "Сегмент:       $split"
+  echo "Микрофон:      $mic"
+  echo "Звук вкл-я:    $snd"
   echo "SD:            $(printf '%s' "$sd" | jval sdstate)  $(printf '%s' "$sd" | jval sdused)/$(printf '%s' "$sd" | jval sdtotal)"
   # systime как YYYYMMDDHHMMSS → читаемый вид
   local f="$st"
@@ -159,9 +188,10 @@ cmd_settime() {
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
     *) die "TS должен быть 14 цифр YYYYMMDDHHMMSS, получено: $ts" ;;
   esac
-  echo "Ставлю time=$ts"
-  echo "ответ: $(cgi "setsystime.cgi?-act=set&time=$ts&timeformat=0&timezone=0")"
-  echo "⚠ На прошивке 2.2.94 запись в RTC НЕ применяется (часы идут в UTC+8). См. README."
+  echo "Ставлю -time=$ts"
+  echo "ответ: $(cgi "setsystime.cgi?-act=set&-time=$ts")"
+  echo "⚠ На прошивке 2.2.94 запись НЕ применяется: sys_Write_RTCtime роняет"
+  echo "  open(/dev/rtc0)/ioctl(RTC_SET_TIME), часы идут в UTC+8. См. README."
 }
 
 # Язык UI. Значение — родное название языка (см. таблицу в README), UTF-8.
@@ -183,6 +213,55 @@ cmd_setlang() {
   echo "  голосовых подсказок — он прошит одним набором .aac. См. README."
 }
 
+# Длина сегмента записи. Ключ -splittime (с дефисом), секунды из белого списка.
+# ⚠ На fw 2.2.94 РЕАЛЬНО НЕ ПРИМЕНЯЕТСЯ: get отдаёт заданное, но клипы на SD всё
+# равно по ~60 с (проверено по файлам, в т.ч. после ребута). Оставлено для полноты.
+cmd_setsplit() {
+  detect_iface
+  local sec="${1:?секунды: 0, 60, 120, 180 или 300}"
+  case "$sec" in
+    0|60|120|180|300) ;;
+    *) die "допустимо только 0|60|120|180|300 секунд (0=единый файл, 1/2/3/5 мин), получено: $sec" ;;
+  esac
+  echo "Ставлю -splittime=$sec"
+  echo "ответ: $(cgi "setsplittime.cgi?-act=set&-splittime=$sec")"
+  echo "проверка (флаг): $(cgi 'getsplittime.cgi?-act=get' | jval splittime) с"
+  echo "⚠ Флаг меняется, но фактическая нарезка остаётся ~60 с. См. README."
+}
+
+# Микрофон в записи. ВАЖНО: ключ сеттера — -enable (НЕ audioin_mute), и он пишется
+# в флаг audioin_mute напрямую: -enable=1 → audioin_mute=1 (микрофон ВЫКЛ),
+# -enable=0 → микрофон ВКЛ. Применяется сразу (hi_mpi_aenc_set_mute). Проверено.
+cmd_setmic() {
+  detect_iface
+  local arg="${1:?on или off}" v
+  case "$arg" in
+    on|1|вкл)   v=0 ;;   # mic on  → enable=0 → audioin_mute=0
+    off|0|выкл) v=1 ;;   # mic off → enable=1 → audioin_mute=1
+    *) die "ожидается on|off, получено: $arg" ;;
+  esac
+  echo "Микрофон записи → $([ "$v" = 0 ] && echo вкл || echo выкл)"
+  echo "ответ: $(cgi "setaudioin.cgi?-act=set&-enable=$v")"
+  local m; m="$(cgi 'getaudioin.cgi?-act=get' | jval audioin_mute)"
+  echo "проверка: audioin_mute=$m ($([ "$m" = 0 ] && echo микрофон\ вкл || echo микрофон\ выкл))"
+}
+
+# Служебный звук камеры (например, при включении), поле getsoundenable=enable.
+# ⚠ Это НЕ микрофон записи (для него — setmic). Флаг меняется; после power-cycle
+# наблюдался сброс к 1 — персистентность не гарантирована.
+cmd_setsound() {
+  detect_iface
+  local arg="${1:?on или off}" v
+  case "$arg" in
+    on|1|вкл)   v=1 ;;
+    off|0|выкл) v=0 ;;
+    *) die "ожидается on|off, получено: $arg" ;;
+  esac
+  echo "Служебный звук → $([ "$v" = 1 ] && echo вкл || echo выкл)"
+  echo "ответ: $(cgi "setsoundenable.cgi?-act=set&-enable=$v")"
+  echo "проверка: $(cgi 'getsoundenable.cgi?-act=get' | jval enable)"
+}
+
 cmd_get() { detect_iface; cgi "${1:?endpoint, напр. getsdstate.cgi?-act=get}"; echo; }
 
 # --- Диспетчер ----------------------------------------------------------------
@@ -193,8 +272,11 @@ case "${1:-status}" in
   pull)     shift; cmd_pull "$@" ;;
   settime)  shift; cmd_settime "$@" ;;
   setlang)  shift; cmd_setlang "$@" ;;
+  setsplit) shift; cmd_setsplit "$@" ;;
+  setmic)   shift; cmd_setmic "$@" ;;
+  setsound) shift; cmd_setsound "$@" ;;
   get)      shift; cmd_get "$@" ;;
   -h|--help|help)
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "неизвестная команда '$1'. См. m310.sh --help" ;;
 esac
