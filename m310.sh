@@ -15,6 +15,7 @@
 #   m310.sh setsplit СЕК      — длина сегмента: 0|60|120|180|300 (⚠ фактически не применяется)
 #   m310.sh setmic on|off     — микрофон в записи (проверено, работает)
 #   m310.sh setsound on|off   — служебный звук камеры (не микрофон)
+#   m310.sh setmute on|off    — полный мьют динамика (on=тишина)
 #   m310.sh reset --yes       — factory reset: сброс настроек, камера → guidemode (!)
 #   m310.sh get ENDPOINT      — произвольный GET к /cgi-bin/ (для отладки)
 #
@@ -263,6 +264,22 @@ cmd_setsound() {
   echo "проверка: $(cgi 'getsoundenable.cgi?-act=get' | jval enable)"
 }
 
+# Полный мьют динамика камеры. ВАЖНО: ключ сеттера — -volum_mute_enable (имя поля,
+# НЕ -enable; -enable тут не работает). volum_mute_enable=1 → звук ВЫКЛ. Проверено
+# по read-back. on = заглушить, off = вернуть звук.
+cmd_setmute() {
+  detect_iface
+  local arg="${1:?on (заглушить) или off (вернуть звук)}" v
+  case "$arg" in
+    on|1|вкл)   v=1 ;;   # mute on  → динамик молчит
+    off|0|выкл) v=0 ;;
+    *) die "ожидается on|off, получено: $arg" ;;
+  esac
+  echo "Мьют динамика → $([ "$v" = 1 ] && echo 'вкл (тишина)' || echo 'выкл (звук есть)')"
+  echo "ответ: $(cgi "setspeakermute.cgi?-act=set&-volum_mute_enable=$v")"
+  echo "проверка: volum_mute_enable=$(cgi 'getspeakermute.cgi?-act=get' | jval volum_mute_enable)"
+}
+
 # Factory reset. ⚠ НЕОБРАТИМО (проверено вживую): сбрасывает настройки, возвращает
 # камеру в guidemode (запись встаёт до следующего activate) и перезагружает её;
 # Wi-Fi SSID/ключ и привязка слетают — текущее соединение с AP отвалится.
@@ -291,9 +308,10 @@ case "${1:-status}" in
   setsplit) shift; cmd_setsplit "$@" ;;
   setmic)   shift; cmd_setmic "$@" ;;
   setsound) shift; cmd_setsound "$@" ;;
+  setmute)  shift; cmd_setmute "$@" ;;
   reset)    shift; cmd_reset "$@" ;;
   get)      shift; cmd_get "$@" ;;
   -h|--help|help)
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "неизвестная команда '$1'. См. m310.sh --help" ;;
 esac
