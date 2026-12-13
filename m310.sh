@@ -11,8 +11,9 @@
 #   m310.sh list [DIR]        — листинг записей (по умолчанию /mnt/sd/Normal/Front/)
 #   m310.sh pull PATH [OUT]   — скачать файл с SD целиком
 #   m310.sh settime [TS]      — выставить часы (TS=YYYYMMDDHHMMSS; по умолч. время ПК)
+#   m310.sh synctime          — поставить часы = системное время ПК (без аргумента)
 #   m310.sh setlang ЯЗЫК      — язык интерфейса (English, Русский, Deutsch, 简体中文 …)
-#   m310.sh setsplit СЕК      — длина сегмента: 0|60|120|180|300 (⚠ фактически не применяется)
+#   m310.sh setsplit СЕК      — длина сегмента записи, сек: 0|60|120|180|300
 #   m310.sh setmic on|off     — микрофон в записи (проверено, работает)
 #   m310.sh setsound on|off   — служебный звук камеры (не микрофон)
 #   m310.sh setmute on|off    — полный мьют динамика (on=тишина)
@@ -20,8 +21,8 @@
 #   m310.sh get ENDPOINT      — произвольный GET к /cgi-bin/ (для отладки)
 #
 # ВАЖНО (см. раздел «Ограничения» в README):
-#   • settime/пояс: на этой прошивке setsystime инертен — часы не меняются, идут
-#     в UTC+8 (Пекин); команда оставлена для совместимости с другими прошивками.
+#   • settime: применяется и переживает обесточивание (проверено). Часового пояса
+#     нет — задаётся местное время. Если инертно — 'reset --yes' и повтор.
 #   • setlang меняет лишь текст UI (его на видео почти нет) и НЕ меняет язык
 #     голосовых подсказок — он прошит одним набором .aac.
 #
@@ -99,9 +100,9 @@ cmd_status() {
   resol="$(printf '%s' "$menu" | jval resolution)"
   local split; split="$(printf '%s' "$menu" | jval splittime)"
   case "$split" in
-    0)  split="0 (заявлено; факт ~60с)" ;;
+    0)  split="0 (единый файл)" ;;
     "") split="?" ;;
-    *)  split="$split с заявлено (факт ~60с)" ;;
+    *)  split="$split с" ;;
   esac
   local snd; snd="$(printf '%s' "$menu" | jval soundenable)"
   case "$snd" in
@@ -192,8 +193,10 @@ cmd_settime() {
   esac
   echo "Ставлю -time=$ts"
   echo "ответ: $(cgi "setsystime.cgi?-act=set&-time=$ts")"
-  echo "⚠ На прошивке 2.2.94 НЕ применяется: sys_Write_RTCtime падает на ядерном"
-  echo "  ioctl(RTC_SET_TIME) для /dev/rtc0, часы идут в UTC+8. См. README."
+  echo "проверка: systime=$(cgi 'getsystime.cgi?-act=get' | jval systime)"
+  echo "ℹ Применяется и переживает обесточивание (проверено). Часового пояса нет —"
+  echo "  задаётся местное время. Если часы НЕ изменились — 'reset --yes' и повтор"
+  echo "  (до сброса RTC бывает в сбойном состоянии). См. README."
 }
 
 # Язык UI. Значение — родное название языка (см. таблицу в README), UTF-8.
@@ -216,8 +219,9 @@ cmd_setlang() {
 }
 
 # Длина сегмента записи. Ключ -splittime (с дефисом), секунды из белого списка.
-# ⚠ На fw 2.2.94 РЕАЛЬНО НЕ ПРИМЕНЯЕТСЯ: get отдаёт заданное, но клипы на SD всё
-# равно по ~60 с (проверено по файлам, в т.ч. после ребута). Оставлено для полноты.
+# ПРИМЕНЯЕТСЯ (проверено: splittime=180 → клипы ровно 180.0 с по ffprobe). Эффект
+# виден не сразу — со следующего нового сегмента. Если не меняется — см. заметку
+# про factory reset в README (до сброса бывает застрявшее состояние).
 cmd_setsplit() {
   detect_iface
   local sec="${1:?секунды: 0, 60, 120, 180 или 300}"
@@ -228,7 +232,8 @@ cmd_setsplit() {
   echo "Ставлю -splittime=$sec"
   echo "ответ: $(cgi "setsplittime.cgi?-act=set&-splittime=$sec")"
   echo "проверка (флаг): $(cgi 'getsplittime.cgi?-act=get' | jval splittime) с"
-  echo "⚠ Флаг меняется, но фактическая нарезка остаётся ~60 с. См. README."
+  echo "ℹ Применится со следующего нового сегмента. Если не меняется — см. README"
+  echo "  (до factory reset бывает застрявшее состояние)."
 }
 
 # Микрофон в записи. ВАЖНО: ключ сеттера — -enable (НЕ audioin_mute), и он пишется
@@ -304,6 +309,7 @@ case "${1:-status}" in
   list)     shift; cmd_list "$@" ;;
   pull)     shift; cmd_pull "$@" ;;
   settime)  shift; cmd_settime "$@" ;;
+  synctime) cmd_settime ;;
   setlang)  shift; cmd_setlang "$@" ;;
   setsplit) shift; cmd_setsplit "$@" ;;
   setmic)   shift; cmd_setmic "$@" ;;
@@ -312,6 +318,6 @@ case "${1:-status}" in
   reset)    shift; cmd_reset "$@" ;;
   get)      shift; cmd_get "$@" ;;
   -h|--help|help)
-    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "неизвестная команда '$1'. См. m310.sh --help" ;;
 esac
