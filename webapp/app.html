@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>70mai M310 PRO — управление</title>
+<style>
+  :root{
+    --bg:#0e1116; --card:#171c24; --card2:#1f262f; --line:#2a323d;
+    --fg:#e6edf3; --mut:#8b97a7; --acc:#3fb0ff; --ok:#3ddc84; --warn:#ffb648; --err:#ff6b6b;
+    --r:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);
+    font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    -webkit-text-size-adjust:100%}
+  .wrap{max-width:560px;margin:0 auto;padding:16px 14px 48px;
+    padding-top:max(16px,env(safe-area-inset-top));}
+  header{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  header h1{font-size:18px;margin:0;font-weight:650;letter-spacing:.2px}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:0 0 auto;transition:.3s}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--err)}
+  .sub{color:var(--mut);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+    padding:14px;margin:12px 0}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);
+    margin:0 0 12px;font-weight:600}
+  .kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;
+    border-bottom:1px solid var(--line);font-size:15px}
+  .kv:last-child{border-bottom:0}
+  .kv .k{color:var(--mut)} .kv .v{text-align:right;font-variant-numeric:tabular-nums}
+  .v.good{color:var(--ok)} .v.bad{color:var(--warn)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:11px 0;border-bottom:1px solid var(--line)}
+  .row:last-child{border-bottom:0}
+  .row .lbl{font-size:15px} .row .hint{font-size:12px;color:var(--mut);margin-top:2px}
+  button,select{font:inherit;color:var(--fg)}
+  button{background:var(--card2);border:1px solid var(--line);border-radius:10px;
+    padding:11px 14px;min-height:44px;cursor:pointer;transition:.15s;font-weight:550}
+  button:active{transform:scale(.97)}
+  button.acc{background:var(--acc);color:#04121f;border-color:transparent}
+  button.full{width:100%}
+  button[disabled]{opacity:.5}
+  select{background:var(--card2);border:none;border-right:12px solid transparent;
+    outline:var(--line) 1px solid;border-radius:10px;
+    padding:10px 12px;min-height:44px;max-width:60%}
+  .sw{position:relative;width:52px;height:30px;flex:0 0 auto}
+  .sw input{opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+  .sw .track{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);
+    border-radius:30px;transition:.2s;pointer-events:none}
+  .sw .knob{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;
+    background:var(--mut);transition:.2s;pointer-events:none}
+  .sw input:checked + .track{background:rgba(63,220,132,.25);border-color:var(--ok)}
+  .sw input:checked + .track + .knob{left:25px;background:var(--ok)}
+  .sw.busy .knob{background:var(--warn)!important}
+  .btns{display:flex;gap:10px;flex-wrap:wrap}
+  .btns>*{flex:1 1 auto}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);
+    background:#000d;border:1px solid var(--line);color:var(--fg);padding:10px 16px;
+    border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;
+    max-width:92%;z-index:50}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.err{border-color:var(--err);color:#ffd4d4}
+  .files a{color:var(--acc);text-decoration:none;word-break:break-all}
+  .files .item{display:flex;justify-content:space-between;gap:10px;padding:9px 0;
+    border-bottom:1px solid var(--line);font-size:14px;align-items:center}
+  .files .item:last-child{border-bottom:0}
+  .files .meta{color:var(--mut);font-size:12px;flex:0 0 auto;font-variant-numeric:tabular-nums}
+  .crumb{font-size:13px;color:var(--mut);margin-bottom:8px;word-break:break-all}
+  .crumb a{color:var(--acc);text-decoration:none}
+  .adv input{width:100%;background:var(--card2);border:1px solid var(--line);
+    border-radius:10px;padding:11px 12px;min-height:44px;color:var(--fg);font:inherit;
+    margin-bottom:8px}
+  pre.out{background:#0a0d12;border:1px solid var(--line);border-radius:10px;padding:10px;
+    font-size:12px;overflow:auto;max-height:200px;margin:8px 0 0;white-space:pre-wrap;
+    word-break:break-all;color:var(--mut)}
+  .warnbar{background:rgba(255,182,72,.1);border:1px solid var(--warn);color:var(--warn);
+    border-radius:10px;padding:10px 12px;font-size:13px;margin:12px 0}
+  .divider{display:flex;align-items:center;gap:10px;color:var(--warn);font-size:12px;
+    text-transform:uppercase;letter-spacing:.06em;margin:18px 0 4px}
+  .divider::before,.divider::after{content:"";height:1px;background:var(--line);flex:1}
+  .footnote{color:var(--mut);font-size:12px;margin:6px 0 10px;line-height:1.4}
+  details summary{cursor:pointer;color:var(--mut);font-size:13px;padding:6px 0}
+  .muted{color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="dot" id="dot"></span>
+    <div>
+      <h1>70mai M310 PRO</h1>
+      <div class="sub" id="devline">подключение…</div>
+    </div>
+  </header>
+
+  <div id="activate" class="warnbar" style="display:none">
+    Камера в <b>guidemode</b> — запись выключена.
+    <button class="acc full" style="margin-top:8px" id="btnActivate">Активировать (начать запись)</button>
+  </div>
+
+  <!-- STATUS -->
+  <div class="card">
+    <h2>Статус</h2>
+    <div id="status"><div class="muted">загрузка…</div></div>
+    <div class="btns" style="margin-top:12px">
+      <button id="btnRefresh">Обновить</button>
+    </div>
+  </div>
+
+  <!-- TIME -->
+  <div class="card">
+    <h2>Время</h2>
+    <div class="kv"><span class="k">На камере</span><span class="v" id="camTime">—</span></div>
+    <div class="kv"><span class="k">На устройстве</span><span class="v" id="devTime">—</span></div>
+    <div class="btns" style="margin-top:12px">
+      <button class="acc full" id="btnSync">Синхронизировать со временем устройства</button>
+    </div>
+    <div class="footnote">Часового пояса в камере нет — ставится местное время устройства.</div>
+  </div>
+
+  <!-- SETTINGS (verified) -->
+  <div class="card">
+    <h2>Настройки</h2>
+
+    <div class="row">
+      <div><div class="lbl">Микрофон</div><div class="hint">звук в видеофайлах</div></div>
+      <label class="sw"><input type="checkbox" id="t_mic"><span class="track"></span><span class="knob"></span></label>
+    </div>
+
+    <div class="row">
+      <div><div class="lbl">Служебный звук</div><div class="hint">звук включения</div></div>
+      <label class="sw"><input type="checkbox" id="t_sound"><span class="track"></span><span class="knob"></span></label>
+    </div>
+
+    <div class="row">
+      <div><div class="lbl">Полный мьют динамика</div><div class="hint">вкл = полная тишина</div></div>
+      <label class="sw"><input type="checkbox" id="t_mute"><span class="track"></span><span class="knob"></span></label>
+    </div>
+
+    <div class="row">
+      <div><div class="lbl">Длина сегмента</div><div class="hint">применится со следующего сегмента</div></div>
+      <select id="sel_split">
+        <option value="60">60 c</option>
+        <option value="120">120 c</option>
+        <option value="180">180 c</option>
+        <option value="300">300 c</option>
+        <option value="0">без нарезки (0)</option>
+      </select>
+    </div>
+
+    <!-- experimental / may be ignored by firmware -->
+    <div class="divider">могут не работать</div>
+    <div class="footnote">Эти параметры мы проверяли на fw 2.2.94 — прошивка их часто
+      игнорирует (отвечает «ок», но значение не меняется, тумблер вернётся назад).
+      Оставлены для экспериментов.</div>
+
+    <div class="row">
+      <div><div class="lbl">Логотип / OSD</div><div class="hint">водяной знак на видео</div></div>
+      <label class="sw"><input type="checkbox" id="t_osd"><span class="track"></span><span class="knob"></span></label>
+    </div>
+  </div>
+
+  <!-- FILES -->
+  <div class="card">
+    <h2>Записи на SD</h2>
+    <div class="crumb" id="crumb"></div>
+    <div class="btns" style="margin-bottom:10px">
+      <button data-go="/mnt/sd/Normal/Front/">Normal</button>
+      <button data-go="/mnt/sd/Event/Front/">Event</button>
+      <button data-go="/mnt/sd/Parking/Front/">Parking</button>
+    </div>
+    <div class="files" id="files"><div class="muted">выберите папку</div></div>
+  </div>
+
+  <!-- ADVANCED -->
+  <div class="card adv">
+    <details>
+      <summary>Расширенное — произвольный GET к /cgi-bin/</summary>
+      <div style="margin-top:10px">
+        <input id="rawcmd" placeholder="например: getAllMenu.cgi?-act=get" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <button class="full" id="btnRaw">Выполнить</button>
+        <pre class="out" id="rawout" style="display:none"></pre>
+        <div class="footnote">Деструктивные эндпоинты (reset, format, delete, setota) заблокированы.</div>
+      </div>
+    </details>
+  </div>
+
+  <!-- DANGER ZONE -->
+  <div class="card danger">
+    <h2 style="color:var(--err)">Опасная зона</h2>
+    <div class="row">
+      <div><div class="lbl">Активация</div><div class="hint">снять guidemode, включить запись</div></div>
+      <button id="btnActivate2">Активировать</button>
+    </div>
+    <div class="row">
+      <div><div class="lbl">Factory reset</div><div class="hint">сброс всех настроек; камера уйдёт в guidemode и перезагрузится, Wi-Fi/привязка слетят</div></div>
+      <button id="btnReset" style="border-color:var(--err);color:var(--err)">Сбросить</button>
+    </div>
+  </div>
+
+  <div class="sub" style="text-align:center;margin-top:18px">
+    Локальное управление по Wi-Fi камеры · без облака
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const API = (location.protocol === "http:" && location.hostname) ? "" : "http://192.168.0.1";
+const $ = s => document.querySelector(s);
+const BLOCKED = /reset|format|delete|deletefile|sdcommand|setota/i;
+
+function toast(msg, isErr){
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast show" + (isErr ? " err" : "");
+  clearTimeout(toast._t); toast._t = setTimeout(()=>t.className="toast", 2600);
+}
+
+async function cgiText(path){
+  const r = await fetch(API + "/cgi-bin/" + path, {cache:"no-store"});
+  if(!r.ok) throw new Error("HTTP " + r.status);
+  return r.text();
+}
+function tolerant(txt){
+  // прошивка иногда отдаёт битый JSON (висячие запятые) — чиним перед разбором
+  try { return JSON.parse(txt); } catch(_){}
+  try { return JSON.parse(txt.replace(/,\s*([}\]])/g, "$1")); } catch(_){}
+  return {raw:txt};
+}
+async function cgi(path){ return tolerant(await cgiText(path)); }
+function rc(obj){ return obj && (obj.ResultCode === "0" || obj.ResultCode === 0); }
+function R(o){ return (o && o.Result) || {}; }
+
+function pad(n){ return String(n).padStart(2,"0"); }
+function nowStamp(){ const d=new Date();
+  return "" + d.getFullYear() + pad(d.getMonth()+1) + pad(d.getDate())
+           + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()); }
+function fmtStamp(s){ if(!s || s.length<14) return s||"—";
+  return s.slice(0,4)+"-"+s.slice(4,6)+"-"+s.slice(6,8)+" "+s.slice(8,10)+":"+s.slice(10,12)+":"+s.slice(12,14); }
+function fmtBytes(n){ n=+n; if(!isFinite(n)) return "";
+  const u=["B","KB","MB","GB"]; let i=0; while(n>=1024&&i<u.length-1){n/=1024;i++;}
+  return n.toFixed(n<10&&i>0?1:0)+" "+u[i]; }
+function onoff(v){ return String(v)==="1" ? "вкл" : "выкл"; }
+
+let menu={}, dvr={}, dev={}, sd={}, wifi={};
+let setting = false;
+
+async function loadAll(){
+  $("#dot").className = "dot";
+  try{
+    const [a,d,s,w,m] = await Promise.all([
+      cgi("getdeviceattr.cgi?-act=get").catch(()=>({})),
+      cgi("getdvrstate.cgi?-act=get").catch(()=>({})),
+      cgi("getsdstate.cgi?-act=get").catch(()=>({})),
+      cgi("getwifi.cgi?-act=get").catch(()=>({})),
+      cgi("getAllMenu.cgi?-act=get"),
+    ]);
+    dev=a; dvr=d; sd=s; wifi=w; menu=m;
+    $("#dot").className = "dot on";
+    render();
+  }catch(e){
+    $("#dot").className = "dot off";
+    $("#devline").textContent = "камера недоступна";
+    $("#status").innerHTML = '<div class="muted">Нет связи с камерой. Подключите устройство к Wi-Fi камеры и откройте страницу с её адреса.</div>';
+    toast("Камера недоступна", true);
+  }
+}
+
+function render(){
+  const m=R(menu), d=R(dvr), a=R(dev), s=R(sd), w=R(wifi);
+
+  $("#devline").textContent = (a.name||"DR1400_A01") + (a.softversion? " · fw "+a.softversion : "");
+
+  const guide = String(a.guidemode ?? "0")==="1";
+  $("#activate").style.display = guide ? "" : "none";
+
+  const rec = String(d.rec ?? "")==="1";
+  const connected = String(w.linkstatus ?? "")==="1";
+
+  const rows = [
+    ["Запись", rec ? "идёт" : (guide ? "guidemode (выкл)" : "остановлена"), rec?"good":"bad"],
+    ["Сегмент", (m.splittime||"?") + " c", ""],
+    ["Микрофон", onoff(String(m.audioin_mute)==="0"?1:0), ""],
+    ["Служебный звук", onoff(m.soundenable), ""],
+    ["Мьют динамика", onoff(m.volum_mute_enable), ""],
+    ["Логотип/OSD", onoff(m.logoshowenable), ""],
+    ["Детектор удара", onoff(m.collision_detection_enable), ""],
+    ["Экстренная запись", onoff(m.emergency_video_enable), ""],
+    ["Парковочный режим", onoff(m.Parking_on), ""],
+    ["Голос. управление", onoff(m.voicecontrolenable), ""],
+    ["Wi-Fi", connected ? "подключено" : onoff(w.enablewifi), connected?"good":""],
+    ["SD", (s.sdstate||"—") + (s.sdtotal? " · "+(s.sdused||"?")+"/"+s.sdtotal : ""),
+           String(s.sdstate||"")==="SDOK" ? "good" : "bad"],
+  ];
+  $("#status").innerHTML = rows.map(([k,v,c])=>
+    `<div class="kv"><span class="k">${k}</span><span class="v ${c}">${v}</span></div>`).join("");
+
+  $("#camTime").textContent = fmtStamp(m.systime);
+  $("#devTime").textContent = fmtStamp(nowStamp());
+
+  setting = true;
+  $("#t_mic").checked   = String(m.audioin_mute)==="0";
+  $("#t_sound").checked = String(m.soundenable)==="1";
+  $("#t_mute").checked  = String(m.volum_mute_enable)==="1";
+  setVal("#sel_split", String(m.splittime||"180"));
+  $("#t_osd").checked = String(m.logoshowenable)==="1";
+  setting = false;
+}
+function setVal(sel, v){ const el=$(sel);
+  if(el && [...el.options].some(o=>o.value===v)) el.value=v; }
+
+async function doSet(ctl, path, okMsg){
+  const el = typeof ctl==="string" ? $(ctl) : ctl;
+  const wrap = el && el.closest ? el.closest(".sw") : null;
+  if(wrap) wrap.classList.add("busy");
+  try{
+    const r = await cgi(path);
+    if(!rc(r)) throw new Error("ResultCode " + (r.ResultCode ?? "?"));
+    toast(okMsg || "Готово");
+    await loadAll();
+    return true;
+  }catch(e){
+    toast("Ошибка: " + e.message, true);
+    await loadAll();
+    return false;
+  }finally{ if(wrap) wrap.classList.remove("busy"); }
+}
+
+$("#btnRefresh").onclick = loadAll;
+$("#btnActivate").onclick = () =>
+  doSet($("#btnActivate"), "quitguidemode.cgi?-act=set", "Активировано — запись включена");
+$("#btnSync").onclick = () =>
+  doSet($("#btnSync"), "setsystime.cgi?-act=set&-time=" + nowStamp(), "Время синхронизировано");
+
+// danger zone
+$("#btnActivate2").onclick = () =>
+  doSet($("#btnActivate2"), "quitguidemode.cgi?-act=set", "Активировано — запись включена");
+$("#btnReset").onclick = async () => {
+  if(!confirm("Factory reset?\n\nВсе настройки сбросятся, камера уйдёт в guidemode и перезагрузится. Wi-Fi и привязка слетят — связь с этой страницей прервётся.")) return;
+  if(!confirm("Точно сбросить? Действие необратимо.")) return;
+  try{
+    await cgi("reset.cgi?-act=set");
+    toast("Сброс запущен — камера перезагружается");
+  }catch(e){ toast("Команда отправлена (связь могла оборваться)"); }
+};
+
+// verified setters
+$("#t_mic").onchange = e => { if(setting) return;
+  doSet(e.target, "setaudioin.cgi?-act=set&-enable=" + (e.target.checked?0:1),
+        e.target.checked?"Микрофон включён":"Микрофон выключен"); };
+$("#t_sound").onchange = e => { if(setting) return;
+  doSet(e.target, "setsoundenable.cgi?-act=set&-enable=" + (e.target.checked?1:0),
+        e.target.checked?"Служебный звук включён":"Служебный звук выключен"); };
+$("#t_mute").onchange = e => { if(setting) return;
+  doSet(e.target, "setspeakermute.cgi?-act=set&-volum_mute_enable=" + (e.target.checked?1:0),
+        e.target.checked?"Динамик замьючен":"Динамик включён"); };
+$("#sel_split").onchange = e => { if(setting) return;
+  doSet(e.target, "setsplittime.cgi?-act=set&-splittime=" + e.target.value, "Сегмент: "+e.target.value+" c"); };
+
+// experimental setters (may be ignored)
+$("#t_osd").onchange = e => { if(setting) return;
+  doSet(e.target, "setlogoosd.cgi?-act=set&-enable=" + (e.target.checked?1:0),
+        e.target.checked?"Логотип включён":"Логотип выключен"); };
+
+// files
+async function openDir(path){
+  if(!path.endsWith("/")) path += "/";
+  $("#crumb").innerHTML = crumbs(path);
+  $("#files").innerHTML = '<div class="muted">загрузка…</div>';
+  let html;
+  try{ html = await (await fetch(API + path, {cache:"no-store"})).text(); }
+  catch(e){ $("#files").innerHTML = '<div class="muted">не удалось открыть (во время записи каталог может быть занят — повторите)</div>'; return; }
+  const items = parseListing(html);
+  if(!items.length){ $("#files").innerHTML = '<div class="muted">пусто</div>'; return; }
+  $("#files").innerHTML = items.map(it=> it.dir
+    ? `<div class="item"><a href="#" data-dir="${it.href}">📁 ${it.name}/</a></div>`
+    : `<div class="item"><a href="${API+it.href}" download>⬇︎ ${it.name}</a><span class="meta">${it.size?fmtBytes(it.size):""}</span></div>`
+  ).join("");
+  $("#files").querySelectorAll("a[data-dir]").forEach(a=>{
+    a.onclick = ev => { ev.preventDefault(); openDir(a.getAttribute("data-dir")); }; });
+}
+function crumbs(path){
+  const parts = path.replace(/\/+$/,"").split("/").filter(Boolean);
+  let acc="", out=[];
+  for(const p of parts){ acc += "/"+p; out.push(`<a href="#" data-dir="${acc}/">${p}</a>`); }
+  setTimeout(()=> $("#crumb").querySelectorAll("a[data-dir]").forEach(a=>{
+    a.onclick = ev=>{ev.preventDefault(); openDir(a.getAttribute("data-dir"));}; }),0);
+  return out.join(" / ");
+}
+function parseListing(html){
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const out = [];
+  doc.querySelectorAll("a[href]").forEach(a=>{
+    const href = a.getAttribute("href");
+    const name = a.textContent.trim().replace(/\/$/,"");
+    if(!name || name.startsWith(".")) return;      // скрыть ., .., .thumbnail и т.п.
+    const dir = href.endsWith("/");
+    let size = 0;
+    const line = (a.closest("pre")?.textContent || "").split("\n").find(l=>l.includes(name));
+    if(line){ const mm = line.match(/\b(\d{3,})\b\s+\w{3}\s/); if(mm) size = +mm[1]; }
+    out.push({name, href, dir, size});
+  });
+  out.sort((x,y)=> (y.dir-x.dir) || x.name.localeCompare(y.name));
+  return out;
+}
+document.querySelectorAll("[data-go]").forEach(b=> b.onclick = ()=> openDir(b.getAttribute("data-go")));
+
+// advanced
+$("#btnRaw").onclick = async () => {
+  let c = $("#rawcmd").value.trim().replace(/^\/?(cgi-bin\/)?/,"");
+  if(!c) return;
+  if(BLOCKED.test(c)){ toast("Деструктивный эндпоинт заблокирован", true); return; }
+  const out = $("#rawout"); out.style.display="block"; out.textContent="…";
+  try{ out.textContent = await cgiText(c); }
+  catch(e){ out.textContent = "Ошибка: " + e.message; }
+};
+
+loadAll();
+setInterval(()=>{ $("#devTime").textContent = fmtStamp(nowStamp()); }, 1000);
+</script>
+</body>
+</html>

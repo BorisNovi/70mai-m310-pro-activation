@@ -5,26 +5,11 @@
 # Устройство принадлежит пользователю; инструмент служит интероперабельности.
 # Подробности протокола: README.md
 #
-# Команды:
-#   m310.sh status            — модель, прошивка, guidemode, запись, SD, счётчики
-#   m310.sh activate          — снять guidemode и запустить запись (главная функция)
-#   m310.sh list [DIR]        — листинг записей (по умолчанию /mnt/sd/Normal/Front/)
-#   m310.sh pull PATH [OUT]   — скачать файл с SD целиком
-#   m310.sh settime [TS]      — выставить часы (TS=YYYYMMDDHHMMSS; по умолч. время ПК)
-#   m310.sh synctime          — поставить часы = системное время ПК (без аргумента)
-#   m310.sh setlang ЯЗЫК      — язык интерфейса (English, Русский, Deutsch, 简体中文 …)
-#   m310.sh setsplit СЕК      — длина сегмента записи, сек: 0|60|120|180|300
-#   m310.sh setmic on|off     — микрофон в записи (проверено, работает)
-#   m310.sh setsound on|off   — служебный звук камеры (не микрофон)
-#   m310.sh setmute on|off    — полный мьют динамика (on=тишина)
-#   m310.sh reset --yes       — factory reset: сброс настроек, камера → guidemode (!)
-#   m310.sh get ENDPOINT      — произвольный GET к /cgi-bin/ (для отладки)
+# Список команд — `m310.sh --help` (функция usage ниже). Протокол — в README.md.
 #
 # ВАЖНО (см. раздел «Ограничения» в README):
 #   • settime: применяется и переживает обесточивание (проверено). Часового пояса
 #     нет — задаётся местное время. Если инертно — 'reset --yes' и повтор.
-#   • setlang меняет лишь текст UI (его на видео почти нет) и НЕ меняет язык
-#     голосовых подсказок — он прошит одним набором .aac.
 #
 # Переменные окружения:
 #   CAM_IP   — адрес камеры (по умолчанию 192.168.0.1)
@@ -34,6 +19,10 @@ set -euo pipefail
 
 CAM_IP="${CAM_IP:-192.168.0.1}"
 CAM_IF="${CAM_IF:-}"
+
+# Инверсия семантики микрофона (классическая ловушка сопровождения): в прошивке
+# ключ -enable=0 означает микрофон ВКЛ, -enable=1 → ВЫКЛ (пишется в audioin_mute).
+readonly MIC_ON=0 MIC_OFF=1
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
@@ -74,17 +63,28 @@ detect_iface() {
 }
 
 # --- HTTP ---------------------------------------------------------------------
-req() { # $1 = path (начиная с /)
-  if [ -n "$CAM_IF" ]; then
-    curl -s -m 15 --interface "$CAM_IF" "http://${CAM_IP}$1"
-  else
-    curl -s -m 15 "http://${CAM_IP}$1"
-  fi
+# Единая обёртка над curl. Одно место для: привязки к интерфейсу камеры (если он
+# найден — см. «Коллизия подсетей»), surf-аута ошибок (-S) и -f, чтобы сетевые сбои
+# и HTTP-ошибки ВСПЛЫВАЛИ (а не выглядели успехом с пустым телом). Таймаут — через
+# CAM_TIMEOUT (по умолч. 15 с). Доп. опции curl и путь передаются как "$@".
+cam_curl() { # $@ = доп. опции curl + URL-путь (начиная с /) последним
+  local url="${*: -1}"; set -- "${@:1:$#-1}"
+  local args=(-sS -f -m "${CAM_TIMEOUT:-15}")
+  [ -n "$CAM_IF" ] && args+=(--interface "$CAM_IF")
+  curl "${args[@]}" "$@" "http://${CAM_IP}${url}"
 }
-cgi() { req "/cgi-bin/$1"; }
+req() { cam_curl "$1"; }                 # $1 = path (начиная с /)
+cgi() { cam_curl "/cgi-bin/$1"; }        # $1 = <name>.cgi?...
 
-# достаёт значение "ключ":"значение" из плоского JSON камеры
-jval() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
+# достаёт значение ключа из плоского JSON камеры: сперва строковое "ключ":"val",
+# затем — числовое "ключ":123 без кавычек (устойчивее к другой прошивке).
+jval() { # $1 = ключ; JSON на stdin
+  local key="$1" in out
+  in="$(cat)"
+  out="$(printf '%s' "$in" | sed -n 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  [ -z "$out" ] && out="$(printf '%s' "$in" | sed -n -E 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*([0-9][0-9.]*).*/\1/p')"
+  printf '%s' "$out"
+}
 
 # --- Команды ------------------------------------------------------------------
 cmd_status() {
@@ -96,8 +96,6 @@ cmd_status() {
   cnt="$(cgi 'getfilecount.cgi?-act=get')"
   st="$(cgi 'getsystime.cgi?-act=get' | jval systime)"
   menu="$(cgi 'getAllMenu.cgi?-act=get')"
-  enc_="$(printf '%s' "$menu" | jval videoencode)"
-  resol="$(printf '%s' "$menu" | jval resolution)"
   local split; split="$(printf '%s' "$menu" | jval splittime)"
   case "$split" in
     0)  split="0 (единый файл)" ;;
@@ -124,7 +122,6 @@ cmd_status() {
   local gm; gm="$(printf '%s' "$attr" | jval guidemode)"
   echo "guidemode:     $gm   $([ "$gm" = 0 ] && echo '→ активна (запись разрешена)' || echo '→ ЗАБЛОКИРОВАНА, нужна activate')"
   echo "Запись (rec):  $(printf '%s' "$dvr" | jval rec)"
-  echo "Видео:         ${resol:-?} / ${enc_:-?}"
   echo "Сегмент:       $split"
   echo "Микрофон:      $mic"
   echo "Звук вкл-я:    $snd"
@@ -162,7 +159,7 @@ cmd_list() {
   [ "${dir%/}" = "$dir" ] && dir="$dir/"
   local body try
   for try in 1 2 3 4 5; do
-    body="$(req "$dir")"
+    body="$(req "$dir" 2>/dev/null || true)"   # 503 при активной записи — ожидаемо
     printf '%s' "$body" | grep -q 'href=' && break
     sleep 1
   done
@@ -172,25 +169,31 @@ cmd_list() {
 }
 
 cmd_pull() {
-  detect_iface
   local path="${1:?укажите путь на SD, напр. /mnt/sd/Normal/Front/NO...MP4}"
   local out="${2:-$(basename "$path")}"
-  echo "Скачиваю http://${CAM_IP}${path} → $out"
-  if [ -n "$CAM_IF" ]; then
-    curl -f -m 600 --interface "$CAM_IF" -o "$out" "http://${CAM_IP}${path}"
-  else
-    curl -f -m 600 -o "$out" "http://${CAM_IP}${path}"
+  if [ -e "$out" ]; then
+    die "файл '$out' уже существует — не перезаписываю. Удалите его или задайте
+     другое имя вторым аргументом:  m310.sh pull '$path' OUT"
   fi
+  detect_iface
+  echo "Скачиваю http://${CAM_IP}${path} → $out"
+  CAM_TIMEOUT=600 cam_curl -o "$out" "$path"
   echo "✓ $(ls -l "$out" | awk '{print $5}') байт → $out"
 }
 
 cmd_settime() {
-  detect_iface
   local ts="${1:-$(date +%Y%m%d%H%M%S)}"
   case "$ts" in
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
     *) die "TS должен быть 14 цифр YYYYMMDDHHMMSS, получено: $ts" ;;
   esac
+  # отсев невозможных дат (99999999999999 и т.п.); 10# — форсируем десятичную
+  local Y=$((10#${ts:0:4})) Mo=$((10#${ts:4:2})) D=$((10#${ts:6:2}))
+  local H=$((10#${ts:8:2})) Mi=$((10#${ts:10:2})) S=$((10#${ts:12:2}))
+  { [ "$Y" -ge 2000 ] && [ "$Y" -le 2099 ] && [ "$Mo" -ge 1 ] && [ "$Mo" -le 12 ] &&
+    [ "$D" -ge 1 ] && [ "$D" -le 31 ] && [ "$H" -le 23 ] && [ "$Mi" -le 59 ] &&
+    [ "$S" -le 59 ]; } || die "невозможные дата/время: $ts (ожидается реальный YYYYMMDDHHMMSS, годы 2000–2099)"
+  detect_iface
   echo "Ставлю -time=$ts"
   echo "ответ: $(cgi "setsystime.cgi?-act=set&-time=$ts")"
   echo "проверка: systime=$(cgi 'getsystime.cgi?-act=get' | jval systime)"
@@ -199,36 +202,17 @@ cmd_settime() {
   echo "  (до сброса RTC бывает в сбойном состоянии). См. README."
 }
 
-# Язык UI. Значение — родное название языка (см. таблицу в README), UTF-8.
-cmd_setlang() {
-  detect_iface
-  local lang="${1:?язык, напр. English или Русский}"
-  local r
-  if [ -n "$CAM_IF" ]; then
-    r=$(curl -s -m8 --interface "$CAM_IF" -G \
-        --data-urlencode "-act=set" --data-urlencode "language=$lang" \
-        "http://${CAM_IP}/cgi-bin/setlanguage.cgi")
-  else
-    r=$(curl -s -m8 -G \
-        --data-urlencode "-act=set" --data-urlencode "language=$lang" \
-        "http://${CAM_IP}/cgi-bin/setlanguage.cgi")
-  fi
-  echo "ответ: $r"
-  echo "⚠ Меняет только текст UI (применится после перезагрузки) и НЕ меняет язык"
-  echo "  голосовых подсказок — он прошит одним набором .aac. См. README."
-}
-
 # Длина сегмента записи. Ключ -splittime (с дефисом), секунды из белого списка.
 # ПРИМЕНЯЕТСЯ (проверено: splittime=180 → клипы ровно 180.0 с по ffprobe). Эффект
 # виден не сразу — со следующего нового сегмента. Если не меняется — см. заметку
 # про factory reset в README (до сброса бывает застрявшее состояние).
 cmd_setsplit() {
-  detect_iface
   local sec="${1:?секунды: 0, 60, 120, 180 или 300}"
   case "$sec" in
     0|60|120|180|300) ;;
     *) die "допустимо только 0|60|120|180|300 секунд (0=единый файл, 1/2/3/5 мин), получено: $sec" ;;
   esac
+  detect_iface
   echo "Ставлю -splittime=$sec"
   echo "ответ: $(cgi "setsplittime.cgi?-act=set&-splittime=$sec")"
   echo "проверка (флаг): $(cgi 'getsplittime.cgi?-act=get' | jval splittime) с"
@@ -236,26 +220,25 @@ cmd_setsplit() {
   echo "  (до factory reset бывает застрявшее состояние)."
 }
 
-# Микрофон в записи. ВАЖНО: ключ сеттера — -enable (НЕ audioin_mute), и он пишется
+# Микрофон. ВАЖНО: ключ сеттера — -enable (НЕ audioin_mute), и он пишется
 # в флаг audioin_mute напрямую: -enable=1 → audioin_mute=1 (микрофон ВЫКЛ),
 # -enable=0 → микрофон ВКЛ. Применяется сразу (hi_mpi_aenc_set_mute). Проверено.
 cmd_setmic() {
   detect_iface
   local arg="${1:?on или off}" v
   case "$arg" in
-    on|1|вкл)   v=0 ;;   # mic on  → enable=0 → audioin_mute=0
-    off|0|выкл) v=1 ;;   # mic off → enable=1 → audioin_mute=1
+    on|1|вкл)   v=$MIC_ON ;;
+    off|0|выкл) v=$MIC_OFF ;;
     *) die "ожидается on|off, получено: $arg" ;;
   esac
-  echo "Микрофон записи → $([ "$v" = 0 ] && echo вкл || echo выкл)"
+  echo "Микрофон записи → $([ "$v" = "$MIC_ON" ] && echo вкл || echo выкл)"
   echo "ответ: $(cgi "setaudioin.cgi?-act=set&-enable=$v")"
   local m; m="$(cgi 'getaudioin.cgi?-act=get' | jval audioin_mute)"
   echo "проверка: audioin_mute=$m ($([ "$m" = 0 ] && echo микрофон\ вкл || echo микрофон\ выкл))"
 }
 
-# Служебный звук камеры (например, при включении), поле getsoundenable=enable.
-# ⚠ Это НЕ микрофон записи (для него — setmic). Флаг меняется; после power-cycle
-# наблюдался сброс к 1 — персистентность не гарантирована.
+# Служебный звук (например, при включении), поле getsoundenable=enable.
+# ⚠ Это НЕ микрофон (для него — setmic).
 cmd_setsound() {
   detect_iface
   local arg="${1:?on или off}" v
@@ -289,18 +272,52 @@ cmd_setmute() {
 # камеру в guidemode (запись встаёт до следующего activate) и перезагружает её;
 # Wi-Fi SSID/ключ и привязка слетают — текущее соединение с AP отвалится.
 cmd_reset() {
-  detect_iface
   if [ "${1:-}" != "--yes" ]; then
     die "factory reset НЕОБРАТИМ: сброс настроек, камера → guidemode, ребут, Wi-Fi
      SSID/ключ слетают. Повторите с подтверждением:  m310.sh reset --yes"
   fi
+  detect_iface
   echo "Отправляю factory reset…"
   echo "ответ: $(cgi 'reset.cgi?-act=set')"
   echo "Камера перезагружается. После старта она в guidemode — для записи выполните"
   echo "activate (и переподключитесь к её Wi-Fi, если сменились SSID/ключ)."
 }
 
-cmd_get() { detect_iface; cgi "${1:?endpoint, напр. getsdstate.cgi?-act=get}"; echo; }
+# Произвольный GET к /cgi-bin/ — отладочный лаз. Деструктивные эндпоинты здесь
+# заблокированы (у get нет предохранителей): для сброса есть 'reset --yes'.
+cmd_get() {
+  local ep="${1:?endpoint, напр. getsdstate.cgi?-act=get}"
+  case "$ep" in
+    reset.cgi*|delete.cgi*|deletefile.cgi*|formatsdreminder.cgi*|sdcommand.cgi*|setota.cgi*)
+      die "деструктивный эндпоинт '${ep%%\?*}' через get заблокирован (нет подтверждения).
+     Для factory reset используйте:  m310.sh reset --yes" ;;
+  esac
+  detect_iface
+  cgi "$ep"; echo
+}
+
+usage() {
+  cat <<'EOF'
+m310.sh — локальная активация и управление 70mai M310 PRO (DR1400_A01) по HTTP-API.
+
+Команды:
+  status            — модель, прошивка, guidemode, запись, SD, время
+  activate          — снять guidemode и запустить запись (главная функция)
+  list [DIR]        — листинг записей (по умолчанию /mnt/sd/Normal/Front/)
+  pull PATH [OUT]   — скачать файл с SD (не перезаписывает существующий)
+  settime [TS]      — выставить часы (TS=YYYYMMDDHHMMSS; по умолч. время ПК)
+  synctime          — поставить часы = системное время ПК (без аргумента)
+  setsplit СЕК      — длина сегмента записи, сек: 0|60|120|180|300
+  setmic on|off     — микрофон
+  setsound on|off   — служебный звук (не микрофон)
+  setmute on|off    — полный мьют динамика (on=тишина)
+  reset --yes       — factory reset: сброс настроек, камера → guidemode (!)
+  get ENDPOINT      — произвольный GET к /cgi-bin/ (отладка; деструктивные закрыты)
+
+Переменные окружения: CAM_IP (по умолч. 192.168.0.1), CAM_IF (интерфейс/IP привязки).
+Подробности протокола и ограничений — в README.md.
+EOF
+}
 
 # --- Диспетчер ----------------------------------------------------------------
 case "${1:-status}" in
@@ -310,14 +327,12 @@ case "${1:-status}" in
   pull)     shift; cmd_pull "$@" ;;
   settime)  shift; cmd_settime "$@" ;;
   synctime) cmd_settime ;;
-  setlang)  shift; cmd_setlang "$@" ;;
   setsplit) shift; cmd_setsplit "$@" ;;
   setmic)   shift; cmd_setmic "$@" ;;
   setsound) shift; cmd_setsound "$@" ;;
   setmute)  shift; cmd_setmute "$@" ;;
   reset)    shift; cmd_reset "$@" ;;
   get)      shift; cmd_get "$@" ;;
-  -h|--help|help)
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) usage ;;
   *) die "неизвестная команда '$1'. См. m310.sh --help" ;;
 esac
