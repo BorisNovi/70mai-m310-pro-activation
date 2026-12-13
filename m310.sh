@@ -125,6 +125,10 @@ cmd_status() {
   echo "Сегмент:       $split"
   echo "Микрофон:      $mic"
   echo "Звук вкл-я:    $snd"
+  local crash csens
+  crash="$(printf '%s' "$menu" | jval emergency_video_enable)"
+  csens="$(printf '%s' "$menu" | jval emergency_video_sens)"
+  echo "Датчик удара:  $([ "$crash" = 1 ] && echo вкл || echo выкл) (чувств. ${csens:-?}/5)"
   echo "SD:            $(printf '%s' "$sd" | jval sdstate)  $(printf '%s' "$sd" | jval sdused)/$(printf '%s' "$sd" | jval sdtotal)"
   # systime как YYYYMMDDHHMMSS → читаемый вид
   local f="$st"
@@ -237,8 +241,9 @@ cmd_setmic() {
   echo "проверка: audioin_mute=$m ($([ "$m" = 0 ] && echo микрофон\ вкл || echo микрофон\ выкл))"
 }
 
-# Служебный звук (например, при включении), поле getsoundenable=enable.
-# ⚠ Это НЕ микрофон (для него — setmic).
+# Звук включения (мелодия/сигнал при старте), поле getsoundenable=enable.
+# Пишет флаг 0x25 — тот же, что setbootmusic; getAllMenu показывает его как
+# soundenable И bootmusic одновременно (проверено). ⚠ Это НЕ микрофон (setmic).
 cmd_setsound() {
   detect_iface
   local arg="${1:?on или off}" v
@@ -247,7 +252,7 @@ cmd_setsound() {
     off|0|выкл) v=0 ;;
     *) die "ожидается on|off, получено: $arg" ;;
   esac
-  echo "Служебный звук → $([ "$v" = 1 ] && echo вкл || echo выкл)"
+  echo "Звук включения → $([ "$v" = 1 ] && echo вкл || echo выкл)"
   echo "ответ: $(cgi "setsoundenable.cgi?-act=set&-enable=$v")"
   echo "проверка: $(cgi 'getsoundenable.cgi?-act=get' | jval enable)"
 }
@@ -266,6 +271,37 @@ cmd_setmute() {
   echo "Мьют динамика → $([ "$v" = 1 ] && echo 'вкл (тишина)' || echo 'выкл (звук есть)')"
   echo "ответ: $(cgi "setspeakermute.cgi?-act=set&-volum_mute_enable=$v")"
   echo "проверка: volum_mute_enable=$(cgi 'getspeakermute.cgi?-act=get' | jval volum_mute_enable)"
+}
+
+# Датчик удара (G-сенсор) — экстренная запись по удару.
+# Вкл/выкл: ключ -emergency_video_enable (флаг 0x2c), сохраняется. Проверено по read-back.
+cmd_setcrash() {
+  detect_iface
+  local arg="${1:?on или off}" v
+  case "$arg" in
+    on|1|вкл)   v=1 ;;
+    off|0|выкл) v=0 ;;
+    *) die "ожидается on|off, получено: $arg" ;;
+  esac
+  echo "Датчик удара → $([ "$v" = 1 ] && echo вкл || echo выкл)"
+  echo "ответ: $(cgi "setemergencyenable.cgi?-act=set&-emergency_video_enable=$v")"
+  echo "проверка: emergency_video_enable=$(cgi 'getemergencyenable.cgi?-act=get' | jval emergency_video_enable)"
+}
+
+# Чувствительность датчика удара, 1..5 (1=низкая … 5=высокая, по умолч. 2).
+# Проверено: принимаются 1..5, вне диапазона (0, >5) отвергается с сохранением текущего.
+# Применяется и сохраняется. Диапазон/направление — по офиц. инструкции (G-sensor 1–5).
+# Ключ -emergency_video_sens (флаг 0x17, device_set); тот же флаг пишет setcollision -level.
+cmd_setcrashsens() {
+  detect_iface
+  local n="${1:?чувствительность 1..5}"
+  case "$n" in
+    1|2|3|4|5) ;;
+    *) die "ожидается 1|2|3|4|5, получено: $n" ;;
+  esac
+  echo "Чувствительность удара → $n"
+  echo "ответ: $(cgi "setemergencysens.cgi?-act=set&-emergency_video_sens=$n")"
+  echo "проверка: emergency_video_sens=$(cgi 'getAllMenu.cgi?-act=get' | jval emergency_video_sens)"
 }
 
 # Factory reset. ⚠ НЕОБРАТИМО (проверено вживую): сбрасывает настройки, возвращает
@@ -309,8 +345,10 @@ m310.sh — локальная активация и управление 70mai 
   synctime          — поставить часы = системное время ПК (без аргумента)
   setsplit СЕК      — длина сегмента записи, сек: 0|60|120|180|300
   setmic on|off     — микрофон
-  setsound on|off   — служебный звук (не микрофон)
+  setsound on|off   — звук включения (мелодия старта; = bootmusic)
   setmute on|off    — полный мьют динамика (on=тишина)
+  setcrash on|off   — датчик удара (экстренная запись по удару)
+  setcrashsens N    — чувствительность удара: 1..5 (1=низкая … 5=высокая; по умолч. 2)
   reset --yes       — factory reset: сброс настроек, камера → guidemode (!)
   get ENDPOINT      — произвольный GET к /cgi-bin/ (отладка; деструктивные закрыты)
 
@@ -331,6 +369,8 @@ case "${1:-status}" in
   setmic)   shift; cmd_setmic "$@" ;;
   setsound) shift; cmd_setsound "$@" ;;
   setmute)  shift; cmd_setmute "$@" ;;
+  setcrash) shift; cmd_setcrash "$@" ;;
+  setcrashsens) shift; cmd_setcrashsens "$@" ;;
   reset)    shift; cmd_reset "$@" ;;
   get)      shift; cmd_get "$@" ;;
   -h|--help|help) usage ;;

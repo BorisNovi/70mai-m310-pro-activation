@@ -32,8 +32,10 @@ curl "http://192.168.0.1/cgi-bin/quitguidemode.cgi?-act=set"   # → {"ResultCod
 ./m310.sh pull PATH [OUT]   # скачать файл с SD
 ./m310.sh synctime          # установить время = время ПК (или settime YYYYMMDDHHMMSS)
 ./m310.sh setmic off        # микрофон: on|off
-./m310.sh setsound off      # служебный звук (не микрофон): on|off
+./m310.sh setsound off      # звук включения (мелодия старта): on|off
 ./m310.sh setmute on        # полный мьют динамика (on=тишина): on|off
+./m310.sh setcrash on       # датчик удара (экстренная запись по удару): on|off
+./m310.sh setcrashsens 2    # чувствительность удара: 1..5 (1=низкая…5=высокая; по умолч. 2)
 ./m310.sh setsplit 300      # длина сегмента записи, сек: 0|60|120|180|300
 ./m310.sh reset --yes       # ⚠ factory reset: сброс настроек, камера → guidemode
 ./m310.sh get ENDPOINT      # произвольный GET к /cgi-bin/
@@ -69,7 +71,9 @@ curl "http://192.168.0.1/cgi-bin/quitguidemode.cgi?-act=set"   # → {"ResultCod
 | `setsplittime` | `-splittime` ∈ {0,60,120,180,300} | длина сегмента записи, сек (180→180.0 с, ffprobe) |
 | `setaudioin` | `-enable` (0=вкл,1=выкл) | микрофон (поле `audioin_mute`) |
 | `setspeakermute` | `-volum_mute_enable` (1=тишина) | полный мьют динамика |
-| `setsoundenable` | `-enable` | служебный звук |
+| `setsoundenable` | `-enable` | звук включения (флаг 0x25 — тот же, что `setbootmusic`; в `getAllMenu` виден как `soundenable` и `bootmusic`) |
+| `setemergencyenable` | `-emergency_video_enable` (0/1) | датчик удара вкл/выкл (флаг 0x2c, сохраняется) |
+| `setemergencysens` | `-emergency_video_sens` ∈ 1..5 (1=низкая…5=высокая, по умолч. 2) | чувствительность G-сенсора (флаг 0x17, `device_set`); `setcollision -level` пишет тот же флаг. Вне 1..5 — отвергается с сохранением текущего |
 | `reset` | — | factory reset (камера → `guidemode`, ребут, Wi-Fi/привязка слетают) |
 
 > Время: часового пояса в API нет — задавайте **абсолютное местное время** (заводской

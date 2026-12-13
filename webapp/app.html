@@ -130,7 +130,7 @@
     </div>
 
     <div class="row">
-      <div><div class="lbl">Служебный звук</div><div class="hint">звук включения</div></div>
+      <div><div class="lbl">Звук включения</div><div class="hint">мелодия при старте камеры</div></div>
       <label class="sw"><input type="checkbox" id="t_sound"><span class="track"></span><span class="knob"></span></label>
     </div>
 
@@ -147,6 +147,22 @@
         <option value="180">180 c</option>
         <option value="300">300 c</option>
         <option value="0">без нарезки (0)</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <div><div class="lbl">Датчик удара</div><div class="hint">экстренная запись по удару (G-сенсор)</div></div>
+      <label class="sw"><input type="checkbox" id="t_crash"><span class="track"></span><span class="knob"></span></label>
+    </div>
+
+    <div class="row">
+      <div><div class="lbl">Чувствительность удара</div><div class="hint">1 = низкая … 5 = высокая</div></div>
+      <select id="sel_csens">
+        <option value="1">1</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+        <option value="5">5</option>
       </select>
     </div>
 
@@ -284,11 +300,10 @@ function render(){
     ["Запись", rec ? "идёт" : (guide ? "guidemode (выкл)" : "остановлена"), rec?"good":"bad"],
     ["Сегмент", (m.splittime||"?") + " c", ""],
     ["Микрофон", onoff(String(m.audioin_mute)==="0"?1:0), ""],
-    ["Служебный звук", onoff(m.soundenable), ""],
+    ["Звук включения", onoff(m.soundenable), ""],
     ["Мьют динамика", onoff(m.volum_mute_enable), ""],
     ["Логотип/OSD", onoff(m.logoshowenable), ""],
-    ["Детектор удара", onoff(m.collision_detection_enable), ""],
-    ["Экстренная запись", onoff(m.emergency_video_enable), ""],
+    ["Датчик удара", m.emergency_video_enable==="1" ? "вкл (чувств. "+(m.emergency_video_sens||"?")+"/5)" : "выкл", ""],
     ["Парковочный режим", onoff(m.Parking_on), ""],
     ["Голос. управление", onoff(m.voicecontrolenable), ""],
     ["Wi-Fi", connected ? "подключено" : onoff(w.enablewifi), connected?"good":""],
@@ -306,6 +321,8 @@ function render(){
   $("#t_sound").checked = String(m.soundenable)==="1";
   $("#t_mute").checked  = String(m.volum_mute_enable)==="1";
   setVal("#sel_split", String(m.splittime||"180"));
+  $("#t_crash").checked = String(m.emergency_video_enable)==="1";
+  setVal("#sel_csens", String(m.emergency_video_sens||"2"));
   $("#t_osd").checked = String(m.logoshowenable)==="1";
   setting = false;
 }
@@ -353,12 +370,18 @@ $("#t_mic").onchange = e => { if(setting) return;
         e.target.checked?"Микрофон включён":"Микрофон выключен"); };
 $("#t_sound").onchange = e => { if(setting) return;
   doSet(e.target, "setsoundenable.cgi?-act=set&-enable=" + (e.target.checked?1:0),
-        e.target.checked?"Служебный звук включён":"Служебный звук выключен"); };
+        e.target.checked?"Звук включения вкл":"Звук включения выкл"); };
 $("#t_mute").onchange = e => { if(setting) return;
   doSet(e.target, "setspeakermute.cgi?-act=set&-volum_mute_enable=" + (e.target.checked?1:0),
         e.target.checked?"Динамик замьючен":"Динамик включён"); };
 $("#sel_split").onchange = e => { if(setting) return;
   doSet(e.target, "setsplittime.cgi?-act=set&-splittime=" + e.target.value, "Сегмент: "+e.target.value+" c"); };
+$("#t_crash").onchange = e => { if(setting) return;
+  doSet(e.target, "setemergencyenable.cgi?-act=set&-emergency_video_enable=" + (e.target.checked?1:0),
+        e.target.checked?"Датчик удара включён":"Датчик удара выключен"); };
+$("#sel_csens").onchange = e => { if(setting) return;
+  doSet(e.target, "setemergencysens.cgi?-act=set&-emergency_video_sens=" + e.target.value,
+        "Чувствительность удара: "+e.target.value); };
 
 // experimental setters (may be ignored)
 $("#t_osd").onchange = e => { if(setting) return;
