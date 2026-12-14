@@ -109,6 +109,21 @@
     </div>
   </div>
 
+  <!-- SNAPSHOT -->
+  <div class="card">
+    <h2>Снимок с камеры</h2>
+    <div class="footnote">Сделать кадр и показать — удобно настроить угол камеры из машины.
+      Кадр сохранится на SD; камера издаст звук затвора.</div>
+    <div class="btns">
+      <button class="acc full" id="btnPhoto">Сделать фото</button>
+    </div>
+    <div id="photoWrap" style="display:none;margin-top:12px">
+      <img id="photoImg" alt="снимок с камеры"
+           style="width:100%;border-radius:10px;border:1px solid var(--line);display:block">
+      <div class="footnote" id="photoMeta"></div>
+    </div>
+  </div>
+
   <!-- TIME -->
   <div class="card">
     <h2>Время</h2>
@@ -347,6 +362,25 @@ async function doSet(ctl, path, okMsg){
 }
 
 $("#btnRefresh").onclick = loadAll;
+
+// снимок: снять кадр и показать
+$("#btnPhoto").onclick = async () => {
+  const btn = $("#btnPhoto"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Снимаю…";
+  try{
+    const r = await cgi("photo.cgi?-act=set");
+    if(!rc(r)) throw new Error("ResultCode " + (r.ResultCode ?? "?"));
+    const path = R(r).default_path;
+    if(!path) throw new Error("камера не вернула путь кадра");
+    const img = $("#photoImg");
+    img.onload  = () => { $("#photoMeta").textContent = path; };
+    img.onerror = () => { toast("Кадр снят, но не загрузился: " + path, true); };
+    img.src = API + path + "?t=" + Date.now();   // уник. имя всё равно, но на всякий
+    $("#photoWrap").style.display = "";
+    toast("Готово");
+  }catch(e){ toast("Ошибка: " + e.message, true); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
 $("#btnActivate").onclick = () =>
   doSet($("#btnActivate"), "quitguidemode.cgi?-act=set", "Активировано — запись включена");
 $("#btnSync").onclick = () =>

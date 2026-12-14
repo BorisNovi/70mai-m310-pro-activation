@@ -185,6 +185,24 @@ cmd_pull() {
   echo "✓ $(ls -l "$out" | awk '{print $5}') байт → $out"
 }
 
+# Снимок с камеры: делает кадр (photo.cgi пишет JPG на SD), затем скачивает его
+# по HTTP и, на macOS, открывает. Удобно настроит угол камеры. ⚠ Камера издаст
+# звук затвора (глушится 'setmute on'). Снимок остаётся на SD.
+cmd_photo() {
+  detect_iface
+  local out="${1:-}" resp path
+  resp="$(cgi 'photo.cgi?-act=set')"
+  path="$(printf '%s' "$resp" | jval default_path)"
+  [ -z "$path" ] && die "камера не вернула путь снимка. Ответ: $resp"
+  echo "Снято: $path"
+  out="${out:-$(basename "$path")}"
+  [ -e "$out" ] && die "файл '$out' уже существует — не перезаписываю. Задайте имя: m310.sh photo OUT.JPG"
+  echo "Скачиваю http://${CAM_IP}${path} → $out"
+  CAM_TIMEOUT=120 cam_curl -o "$out" "$path"
+  echo "✓ $(ls -l "$out" | awk '{print $5}') байт → $out"
+  command -v open >/dev/null 2>&1 && open "$out" 2>/dev/null || true
+}
+
 cmd_settime() {
   local ts="${1:-$(date +%Y%m%d%H%M%S)}"
   case "$ts" in
@@ -341,6 +359,7 @@ m310.sh — локальная активация и управление 70mai 
   activate          — снять guidemode и запустить запись (главная функция)
   list [DIR]        — листинг записей (по умолчанию /mnt/sd/Normal/Front/)
   pull PATH [OUT]   — скачать файл с SD (не перезаписывает существующий)
+  photo [OUT]       — сделать снимок и скачать его (наводка угла; кадр уходит на SD)
   settime [TS]      — выставить часы (TS=YYYYMMDDHHMMSS; по умолч. время ПК)
   synctime          — поставить часы = системное время ПК (без аргумента)
   setsplit СЕК      — длина сегмента записи, сек: 0|60|120|180|300
@@ -363,6 +382,7 @@ case "${1:-status}" in
   activate) cmd_activate ;;
   list)     shift; cmd_list "$@" ;;
   pull)     shift; cmd_pull "$@" ;;
+  photo)    shift; cmd_photo "$@" ;;
   settime)  shift; cmd_settime "$@" ;;
   synctime) cmd_settime ;;
   setsplit) shift; cmd_setsplit "$@" ;;
